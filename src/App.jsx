@@ -136,14 +136,14 @@ function App() {
   useEffect(() => {
     if (!user) return undefined;
 
-    const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+    const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
     let idleTimer;
 
     const logoutForInactivity = () => {
       localStorage.removeItem(STORAGE_KEY);
       setUser(null);
       setPage('queue');
-      showToast('ออกจากระบบอัตโนมัติ เนื่องจากไม่มีการใช้งานเกิน 30 นาที', 'info');
+      showToast('ออกจากระบบอัตโนมัติ เนื่องจากไม่มีการใช้งานเกิน 10 นาที', 'info');
     };
 
     const resetIdleTimer = () => {
