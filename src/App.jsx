@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown, CalendarDays, Check, ChevronDown,
   ClipboardCheck, LogOut, Plus, RotateCcw, ShieldAlert,
-  Users, X, Trash2, History as HistoryIcon, ListChecks, LoaderCircle
+  Users, X, Trash2, History as HistoryIcon, ListChecks, LoaderCircle, Download
 } from 'lucide-react';
 import {
   addDoc, collection, deleteDoc, doc, onSnapshot, query, runTransaction,
@@ -22,6 +22,25 @@ function bangkokDate(date = new Date()) {
   return `${value.year}-${value.month}-${value.day}`;
 }
 
+function excelXmlEscape(value) {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+function downloadExcelWorkbook(filename, sheets) {
+  const worksheetXml = sheets.map((sheet) => {
+    const rows = sheet.rows.map((row) => '<Row>' + row.map((cell) => {
+      const numeric = typeof cell === 'number' && Number.isFinite(cell);
+      return '<Cell><Data ss:Type=\"' + (numeric ? 'Number' : 'String') + '\">' + excelXmlEscape(cell) + '</Data></Cell>';
+    }).join('') + '</Row>').join('');
+    return '<Worksheet ss:Name=\"' + excelXmlEscape(sheet.name) + '\"><Table>' + rows + '</Table></Worksheet>';
+  }).join('');
+  const xml = '<?xml version=\"1.0\" encoding=\"UTF-8\"?><?mso-application progid=\"Excel.Sheet\"?><Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\" xmlns:ss=\"urn:schemas-microsoft-com:office:spreadsheet\">' + worksheetXml + '</Workbook>';
+  const blob = new Blob(['\\uFEFF', xml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
+  URL.revokeObjectURL(url);
+}
 function formatThaiDate(dateValue) {
   if (!dateValue) return '-';
   const [year, month, day] = dateValue.split('-').map(Number);
@@ -852,6 +871,35 @@ function HistoryPage({ today, staff, currentUser, busyKey, onReopen, showToast }
     .sort(sortQueueDescending);
   const historyCanceled = historyCanceledRecords.length;
 
+  const exportDailyExcel = () => {
+    const map = new Map(historyStaffOptions.map((person) => [person.id, { name: person.name, checked: 0, canceled: 0 }]));
+    historyStates.forEach((record) => {
+      if (!record.staffId) return;
+      if (!map.has(record.staffId)) map.set(record.staffId, { name: record.staffName || 'ไม่ระบุชื่อ', checked: 0, canceled: 0 });
+      const person = map.get(record.staffId);
+      if (record.status === 'checked') person.checked += 1;
+      if (record.status === 'canceled') person.canceled += 1;
+    });
+    const summary = [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'th'));
+    const details = [...historyStates].sort((a, b) => String(a.staffName || '').localeCompare(String(b.staffName || ''), 'th') || sortQueueDescending(a, b));
+    const checkedTotal = summary.reduce((n, item) => n + item.checked, 0);
+    const canceledTotal = summary.reduce((n, item) => n + item.canceled, 0);
+    downloadExcelWorkbook('QUEUE_CHECK_รายวัน_' + historyDate + '.xls', [
+      { name: 'ภาพรวมรายวัน', rows: [['วันที่', historyDate], ['จำนวน Check', checkedTotal], ['จำนวนยกเลิก', canceledTotal], [], ['เจ้าหน้าที่', 'Check', 'Canceled'], ...summary.map((item) => [item.name, item.checked, item.canceled]), ['รวม', checkedTotal, canceledTotal]] },
+      { name: 'รายละเอียดรายวัน', rows: [['วันที่', 'เจ้าหน้าที่', 'คิว', 'ประเภท', 'สถานะ', 'คะแนน'], ...details.map((item) => [item.date || historyDate, item.staffName || 'ไม่ระบุชื่อ', item.queue || queueLabel(item.type, item.number), item.type === 'U' ? 'คิวด่วน' : item.type, item.status === 'checked' ? 'Check' : item.status === 'canceled' ? 'Canceled' : item.status || '', item.status === 'checked' ? 1 : 0])] }
+    ]);
+  };
+
+  const exportMonthlyExcel = () => {
+    const details = [...monthlyStates].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.staffName || '').localeCompare(String(b.staffName || ''), 'th') || sortQueueDescending(a, b));
+    const checkedTotal = monthlySummary.reduce((n, item) => n + item.checked, 0);
+    const canceledTotal = monthlySummary.reduce((n, item) => n + item.canceled, 0);
+    downloadExcelWorkbook('QUEUE_CHECK_รายเดือน_' + month + '.xls', [
+      { name: 'ภาพรวมรายเดือน', rows: [['เดือน', month], ['จำนวน Check', checkedTotal], ['จำนวนยกเลิก', canceledTotal], [], ['เจ้าหน้าที่', 'Check', 'Canceled'], ...monthlySummary.map((item) => [item.name, item.checked, item.canceled]), ['รวม', checkedTotal, canceledTotal]] },
+      { name: 'รายละเอียดรายเดือน', rows: [['วันที่', 'เจ้าหน้าที่', 'คิว', 'ประเภท', 'สถานะ', 'คะแนน'], ...details.map((item) => [item.date || '', item.staffName || 'ไม่ระบุชื่อ', item.queue || queueLabel(item.type, item.number), item.type === 'U' ? 'คิวด่วน' : item.type, item.status === 'checked' ? 'Check' : item.status === 'canceled' ? 'Canceled' : item.status || '', item.status === 'checked' ? 1 : 0])] }
+    ]);
+  };
+
   return (
     <div className="history-page space-y-5">
       <section className="history-canceled-summary">
@@ -886,7 +934,7 @@ function HistoryPage({ today, staff, currentUser, busyKey, onReopen, showToast }
           </div>
           <div className="w-full sm:w-48">
             <label className="mb-1 block text-xs font-medium text-slate-500">เลือกวันที่ดูประวัติ</label>
-            <input type="date" className="field" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)} />
+            <div className="flex items-center gap-2"><input type="date" className="field min-w-0 flex-1" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)} /><button type="button" onClick={exportDailyExcel} disabled={!historyLoaded} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"><Download size={15} /> Excel</button></div>
           </div>
         </div>
         {!historyLoaded ? <LoadingInline /> : (          <>
@@ -955,7 +1003,7 @@ function HistoryPage({ today, staff, currentUser, busyKey, onReopen, showToast }
           </div>
           <div className="w-full sm:w-48">
             <label className="mb-1 block text-xs font-medium text-slate-500">เลือกเดือน</label>
-            <input type="month" className="field" value={month} onChange={(event) => setMonth(event.target.value)} />
+            <div className="flex items-center gap-2"><input type="month" className="field min-w-0 flex-1" value={month} onChange={(event) => setMonth(event.target.value)} /><button type="button" onClick={exportMonthlyExcel} disabled={!monthlyLoaded} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"><Download size={15} /> Excel</button></div>
           </div>
         </div>
         {!monthlyLoaded ? <LoadingInline /> : (
