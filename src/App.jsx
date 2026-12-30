@@ -11,7 +11,7 @@ import {
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { auth, db, isFirebaseConfigured } from './firebase.js';
 
-const QUEUE_LIMITS = { F: 400, A: 250 };
+const QUEUE_LIMITS = { F: 400, A: 400 };
 const STORAGE_KEY = 'currentUser';
 
 function bangkokDate(date = new Date()) {
